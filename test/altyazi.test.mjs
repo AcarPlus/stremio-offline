@@ -346,3 +346,17 @@ test('gömülü: PGS paketlerinden gösterim aralıkları (küçük paket = ekra
   ])
   assert.deepEqual(c.map(x => [x.s, x.e]), [[43044, 46047], [71781, 75660], [80000, 81500], [81500, 91500], [200000, 202500]])
 })
+
+// --- sesten senkron (lib/ses.mjs) -----------------------------------------------------------------------------
+import { sesSec, vadCoz } from '../lib/ses.mjs'
+
+test('ses: özgün ses izi seçimi (dublaj/yorum geride, "original" ve özgün dil önde) ve VAD çıktısı', () => {
+  const a = (index, language, title = '', def = 0) => ({ index, codec_type: 'audio', tags: { language, title }, disposition: { default: def } })
+  assert.equal(sesSec([a(1, 'eng', 'English Dub / 5.1', 1), a(2, 'eng', 'Commentary by X'), a(4, 'fre', '5.1 Surround Mix')]).index, 4)
+  assert.equal(sesSec([a(1, 'rus', 'AC3 5.1 (Дубляж - R5)', 1), a(3, 'rus', 'DTS (Профессиональный, двухголосый)'), a(5, 'eng', 'DTS 5.1 (Оригинал - BluRay)')]).index, 5)
+  assert.equal(sesSec([a(1, 'eng', '', 1), a(2, 'kor', '')], 'kor').index, 2)
+  assert.equal(sesSec([a(1, 'und'), a(2, 'und', '', 1)]).index, 2)
+  assert.equal(sesSec([{ index: 0, codec_type: 'video' }]), null)
+  const c = vadCoz('Detected 2 speech segments:\nSpeech segment 0: start = 5165.00, end = 5785.00\nSpeech segment 1: start = 5808.50, end = 6035.00\n')
+  assert.deepEqual(c.map(x => [x.s, x.e]), [[51650, 57850], [58085, 60350]])
+})
