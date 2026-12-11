@@ -148,3 +148,35 @@ test('inject: servis betiği sürüm damgası alır (yeniden başlayan servis es
   assert.match(real, /const SURUM = '[0-9a-f]{10}'/)
   new vm.Script(real) // sözdizimi geçerli
 })
+
+test('oynatıcı: altyazı izleri, özgün ses + TR senkron yaması, kullanıcı seçimine saygı', () => {
+  const izler = saf.altyaziIzleri([
+    { request: {}, content: { type: 'Ready', content: [{ id: 'os_1', url: 'https://os/x.srt', lang: 'tur' }] } },
+    { id: 'off_a', url: 'http://127.0.0.1:11480/altyazi/aaaaaaaaaaaaaaaa.srt', lang: 'tur' },
+    { id: 'off_b', url: 'http://127.0.0.1:11480/altyazi/bbbbbbbbbbbbbbbb.srt', lang: 'tur' }
+  ])
+  assert.equal(izler.map(x => x.id).join(','), 'os_1,off_a,off_b')
+  const tercih = { otomatik: true, sesDili: 'kor', altyazilar: ['http://127.0.0.1:11480/altyazi/bbbbbbbbbbbbbbbb.srt', 'http://127.0.0.1:11480/altyazi/aaaaaaaaaaaaaaaa.srt'] }
+  const r = saf.oynatmaYamasi(null, tercih, izler)
+  assert.equal(JSON.stringify(r.yama), JSON.stringify({ audioTrack: { id: 'offline-ozgun', language: 'kor' }, subtitleTrack: { id: 'off_b', embedded: false, language: 'tur' }, subtitlesEnabled: true }))
+  // kayıtlı ses seçimine dokunulmaz; önceki oynatmadan kalan başka altyazı ya da kapalı altyazı TR senkronla ezilir
+  const tr = JSON.stringify({ subtitleTrack: { id: 'off_b', embedded: false, language: 'tur' }, subtitlesEnabled: true })
+  assert.equal(JSON.stringify(saf.oynatmaYamasi({ audioTrack: { id: 'EMBEDDED_0' }, subtitleTrack: { id: 'os_1' } }, tercih, izler).yama), tr)
+  assert.equal(JSON.stringify(saf.oynatmaYamasi({ audioTrack: { id: 'x' }, subtitleTrack: { id: 'off_b' }, subtitlesEnabled: false }, tercih, izler).yama), tr)
+  // bizim TR senkronlardan biri zaten seçiliyse (en iyisi olmasa da) dokunulmaz
+  const r3 = saf.oynatmaYamasi({ audioTrack: { id: 'x' }, subtitleTrack: { id: 'off_a' }, subtitlesEnabled: true }, tercih, izler)
+  assert.equal(r3.yama, null); assert.equal(r3.altyazi, true)
+  // önceki oynatmadan kalan elle altyazı gecikmesi sıfırlanır (TR senkron zaten hizalı)
+  assert.equal(JSON.stringify(saf.oynatmaYamasi({ audioTrack: { id: 'x' }, subtitleTrack: { id: 'off_a' }, subtitlesEnabled: true, subtitleDelay: 28500 }, tercih, izler).yama), JSON.stringify({ subtitleDelay: 0 }))
+  assert.equal(JSON.stringify(JSON.parse(JSON.stringify(saf.oynatmaYamasi({ subtitleTrack: { id: 'EMBEDDED_1' }, subtitleDelay: -500 }, tercih, izler).yama)).subtitleDelay), '0')
+  // altyazı henüz yüklenmediyse yalnız ses; ayar kapalıysa hiçbir şey
+  const r2 = saf.oynatmaYamasi(null, tercih, [])
+  assert.equal(r2.altyazi, false); assert.ok(r2.yama.audioTrack && !r2.yama.subtitleTrack)
+  assert.equal(saf.oynatmaYamasi(null, { ...tercih, otomatik: false }, izler).yama, null)
+})
+
+test('izlenme kaydı: Stremio kütüphanesinden yalnız izlenme bilgisi olanlar; recent üstüne yazar', () => {
+  const lib = { items: { tt1: { type: 'series', state: { watched: 'a:1:x', timesWatched: 0 } }, tt2: { type: 'movie', state: { timesWatched: 0 } }, tt3: { type: 'movie', removed: true, state: { timesWatched: 2 } }, x: { state: { timesWatched: 1 } } } }
+  const recent = { items: { tt2: { type: 'movie', state: { timesWatched: 1 } } } }
+  assert.equal(JSON.stringify(saf.izlenmeKaydi([lib, recent, null])), JSON.stringify({ tt1: { type: 'series', watched: 'a:1:x', times: 0, flagged: 0 }, tt2: { type: 'movie', watched: null, times: 1, flagged: 0 } }))
+})

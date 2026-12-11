@@ -124,6 +124,9 @@ Birim **bayt/sn**, `0` = sınırsız. Doğrulama katıdır: değer JSON **sayı*
 | `notifyOnComplete` | bool | true | İndirme bitince Windows bildirimi (gizli PowerShell, NotifyIcon) |
 | `autoQuality`, `autoMaxSizeGB` | `2160p/1080p/720p/480p`, 1–1000 | config.json | Kart menüsündeki "Cihaza indir" otomatik seçimi |
 | `preferTurkish` | bool | false | Sürüm listesinde ve otomatik seçimde Türkçe (🇹🇷, TR, Dublaj…) önce (`torrentio.mjs` `isTurkish`) |
+| `autoTracks` | bool | true | Oynatıcı açılınca özgün dil sesi (Cinemeta'daki ilk yapım ülkesinden) + en iyi hizalanan "TR senkron" altyazı akış durumuna yazılır (`inject.js`); o akışta elle seçim varsa dokunulmaz |
+| `subMt` | bool | true | Hiç Türkçe aday yoksa (ya da hepsi Türkçe değilse) referans İngilizcenin Google Çeviri (`translate.googleapis.com` gtx ucu) ile satır satır çevirisi "TR makine çevirisi" olarak sunulur; zamanlar İngilizceninki (`ceviri.mjs`). Sınama kipinde `OFFLINE_CEVIRI_URL` yoksa kapalı |
+| `subSync` | bool | true | Stremio `subtitles` kaynağı: Türkçe altyazılar indirilmiş dosyanın içindeki altyazıya (`gomulu.mjs`; yoksa hash eşli İngilizceye) göre hizalanıp `/altyazi/<16 hex>.srt` olarak sunulur (`altyazi.mjs`, `hizala.mjs`) |
 | `clipSeconds`, `clipStartPct` | 30/60/90, 0–90 | 60, 30 | Klip uzunluğu ve başlangıç noktası (sürenin yüzdesi) |
 | `clipMode`, `clipImages` | `video`/`gorsel`, 4/6/9 | `video`, 6 | Klip türü: 60 sn kesit ya da rastgele sahne görselleri; görsel sayısı (1.3.1) |
 | `showBadges` | bool | true | Stremio posterlerinde rozet (`/api/items` `summary.settings.showBadges`) |
@@ -232,6 +235,10 @@ Arayüz: sürüm seçicide inmemiş her satırda "🎬 Klip" (`web/klip.js`); il
 - `POST /api/auto` gövde `{ type, id }` → ayarlardaki kalite/boyut sınırına uyan en çok kaynaklı sürümü ekler. Aynı içerik varsa yukarıdaki gibi davranır.
 - `GET /api/library` → `{ downloadDir, items: [öğe, …] }`.
 - `POST /api/delete?key=<infoHash>[:<fileIdx>]` → öğeyi siler.
+
+### Oynatıcı tercihi ve izlenme (inject.js kullanır)
+- `GET /api/oynatma/:type/:videoId` → `{ otomatik, sesDili, altyazilar: [url…] }`: `sesDili` ISO 639-2 (bilinmiyorsa `null`); `altyazilar` son `subtitles` isteğinde en iyi örtüşmeden kötüye sıralı "TR senkron" adresleri.
+- `POST /api/izlenme` gövde `{ items: { tt…: { type, watched, times, flagged } } }` → `{ degisen }`. Stremio kütüphanesindeki izlendi kayıtları; dizide `watched` Stremio'nun WatchedBitField'i (`lib/izlenme.mjs` çözer). `data/izlenme.json`'a yazılır. Öğe nesnesinde filmler için `watched`, dosyalar için `files[].watched` buradan gelir. Stremio kökeninden kabul edilir.
 
 ### Stremio eklenti uçları
 `/manifest.json`, `/stream/:type/:id.json` (kütüphanedeki dosyalar + Torrentio'dan "⬇ İndir+Oynat" satırları), `/catalog/:type/offline-movies|offline-series.json`, `/meta/:type/:id.json` (yalnızca kütüphanedekiler), `/img/:imdbId-poster|background|logo`, `/logo.svg`.

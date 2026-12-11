@@ -180,7 +180,63 @@
             (data.item.playUrl.startsWith(apiOrigin + '/api/klip/') && /^\/api\/klip\/[a-f0-9]{16}\/dosya$/.test(data.item.playUrl.slice(apiOrigin.length))))))
     }
 
-    return { classHas, parseRoute, seasonFromText, embedUrl, offlineIndex, badgeInfo, streamFor, encodeStream, decodeStream, playerHash, isHostMessage, downloadButton }
+    /** Oynatıcı modelindeki altyazı listesi (düz ya da eklenti başına yüklenebilir) -> [{ id, url, lang }]. */
+    function altyaziIzleri (subs) {
+      const out = []
+      const gez = (x, derinlik) => {
+        if (!x || derinlik > 5) return
+        if (Array.isArray(x)) { for (const y of x) gez(y, derinlik + 1); return }
+        if (typeof x !== 'object') return
+        if (typeof x.id === 'string' && typeof x.url === 'string') { out.push({ id: x.id, url: x.url, lang: x.lang || '' }); return }
+        for (const k of ['content', 'subtitles', 'items']) if (x[k]) gez(x[k], derinlik + 1)
+      }
+      gez(subs, 0)
+      return out
+    }
+
+    /**
+     * Oynatıcı açılınca uygulanacak akış durumu yaması: özgün dil sesi + en iyi TR senkron altyazı.
+     * Ses: kayıtlı ses seçimi varsa dokunulmaz. Altyazı: zaten bizim TR senkronlardan biri seçili değilse en iyisi seçilir. Döner: { ses, altyazi, yama }.
+     */
+    function oynatmaYamasi (streamState, tercih, izler) {
+      const ss = streamState || {}
+      const yama = {}
+      let ses = false; let altyazi = false
+      if (!tercih || !tercih.otomatik) return { ses: true, altyazi: true, yama: null }
+      if (ss.audioTrack || !tercih.sesDili) ses = true
+      else { yama.audioTrack = { id: 'offline-ozgun', language: tercih.sesDili }; ses = true }
+      // Altyazı: her açılışta en iyi TR senkron. Önceki oynatmalardan kalan
+      // seçim (başka altyazı ya da kapalı) ezilir; zaten bizimkilerden biri seçiliyse dokunulmaz.
+      const bizim = (tercih.altyazilar || []).map(url => izler.find(t => t.url === url)).filter(Boolean)
+      if (bizim.length) {
+        altyazi = true
+        const secili = ss.subtitleTrack && ss.subtitlesEnabled !== false && bizim.some(t => t.id === ss.subtitleTrack.id)
+        if (!secili) { yama.subtitleTrack = { id: bizim[0].id, embedded: false, language: 'tur' }; yama.subtitlesEnabled = true }
+        // TR senkron zaten videoya hizalı: önceki oynatmalardan kalan elle gecikme (Stremio bunu filme kaydeder,
+        // ör. eski bir altyazı için girilmiş 28 sn) altyazıyı yeniden kaydırır; sıfırlanır.
+        if (ss.subtitleDelay) yama.subtitleDelay = 0
+      }
+      return { ses, altyazi, yama: Object.keys(yama).length ? yama : null }
+    }
+
+    /** Stremio kütüphanesi (localStorage library + library_recent) -> izlenme kaydı (yalnız izlenme bilgisi olanlar). */
+    function izlenmeKaydi (kutuphaneler) {
+      const out = {}
+      for (const k of kutuphaneler) {
+        const items = k && k.items
+        if (!items || typeof items !== 'object') continue
+        for (const [id, it] of Object.entries(items)) {
+          if (!/^tt\d+$/.test(id) || !it || !it.state || it.removed) continue
+          const st = it.state
+          const watched = typeof st.watched === 'string' && st.watched ? st.watched : null
+          if (!watched && !st.timesWatched && !st.flaggedWatched) continue
+          out[id] = { type: it.type === 'series' ? 'series' : 'movie', watched, times: st.timesWatched || 0, flagged: st.flaggedWatched ? 1 : 0 }
+        }
+      }
+      return out
+    }
+
+    return { classHas, parseRoute, seasonFromText, embedUrl, offlineIndex, badgeInfo, streamFor, encodeStream, decodeStream, playerHash, isHostMessage, downloadButton, altyaziIzleri, oynatmaYamasi, izlenmeKaydi }
   })()
 
   if (typeof window === 'undefined' || typeof document === 'undefined') { globalThis.__offlineIndirSaf = saf; return }
@@ -704,7 +760,9 @@
     for (const m of document.querySelectorAll('[role="menu"]')) addCardItem(m)
     const route = saf.parseRoute(location.hash)
     if (route.name !== lastRouteName) { lastRouteName = route.name; boardSince = Date.now(); navSince = Date.now() }
+    if (route.name !== 'player') oynatmaAnahtar = null
     if (route.name === 'player') {
+      oynaticiOtomatik()
       // Oynatıcıda hiçbir düğme olmaz.
       dropFloat(); dropNavFloat()
       for (const el of document.querySelectorAll(`[${MARK}="nav"]`)) el.remove()
@@ -728,8 +786,110 @@
     overlay: !!overlay, buttons: [...document.querySelectorAll(`[${MARK}]`)].map(el => el.getAttribute(MARK))
   })
 
+  /**
+   * Stremio, kurulu eklentinin manifest'ini kendiliğinden yenilemez. Servisin manifest sürümü değiştiyse (ör. yeni
+   * "subtitles" kaynağı) Stremio'nun kendi "Yükselt" eylemiyle kayıtlı manifest güncellenir. Eklenti kurulu değilse dokunulmaz.
+   */
+  async function eklentiYukselt () {
+    const core = window.core
+    if (!core || typeof core.getState !== 'function' || typeof core.dispatch !== 'function') return
+    const url = API + '/manifest.json'
+    for (let deneme = 0; deneme < 10 && !stopped; deneme++) {
+      try {
+        const ctx = await core.getState('ctx')
+        const addons = ctx && ctx.profile && ctx.profile.addons
+        if (Array.isArray(addons) && addons.length) {
+          const kurulu = addons.find(a => a && a.transportUrl === url)
+          if (!kurulu) return
+          const m = await (await fetch(url, { cache: 'no-store' })).json()
+          if (!m || !m.id || !m.version || (kurulu.manifest && kurulu.manifest.version === m.version)) return
+          core.dispatch({ action: 'Ctx', args: { action: 'UpgradeAddon', args: { transportUrl: url, manifest: m, flags: kurulu.flags || { official: false, protected: false } } } })
+          console.info('[Offline İndir] eklenti manifest\'i yükseltildi:', kurulu.manifest && kurulu.manifest.version, '->', m.version)
+          return
+        }
+      } catch (e) { console.warn('[Offline İndir] eklenti yükseltme denemesi:', e && e.message) }
+      await new Promise(r => setTimeout(r, 3000)) // profil henüz yüklenmemiş olabilir
+    }
+  }
+
+  /** Stremio'nun izlendi kayıtlarını servise gönderir (İndirmeler'de "İzlendi" işareti için). Değişmediyse göndermez. */
+  let izlenmeSon = ''
+  async function izlenmeGonder () {
+    if (stopped) return
+    try {
+      const oku = k => { try { return JSON.parse(localStorage.getItem(k) || 'null') } catch { return null } }
+      const items = saf.izlenmeKaydi([oku('library'), oku('library_recent')]) // recent sonra: daha yeni kayıt üstüne yazar
+      const metin = JSON.stringify({ items })
+      if (metin === izlenmeSon) return
+      const r = await fetch(API + '/api/izlenme', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: metin })
+      if (r.ok) izlenmeSon = metin
+    } catch (e) { /* servis kapalı olabilir */ }
+  }
+
+  /**
+   * Oynatıcı açılınca: özgün dil sesi + en iyi "TR senkron" altyazı. Stremio'nun kendi seçim mantığı akış durumundaki
+   * (streamState) ses/altyazı tercihini önce dener; biz yalnız bu tercihi yazarız, seçimi Stremio yapar.
+   * Her oynatma başında bir kez uygulanır (izlerken yapılan elle seçime dokunulmaz). Yaklaşık 40 sn denenir.
+   */
+  let oynatmaAnahtar = null
+  async function oynaticiOtomatik () {
+    const anahtar = location.hash
+    if (oynatmaAnahtar === anahtar) return
+    oynatmaAnahtar = anahtar
+    const core = window.core
+    if (!core || typeof core.getState !== 'function' || typeof core.dispatch !== 'function') return
+    let tercih = null
+    let sesTamam = false; let altyaziTamam = false
+    // Seçimden sonra birkaç tur daha bakılır: gömülü izler geç yüklenince Stremio kendi seçimini (ör. EMBEDDED_1)
+    // bizimkinin üstüne yazabiliyor. Öyleyse en çok 3 kez yeniden seçilir.
+    let dogrula = 0; let yeniden = 0
+    for (let deneme = 0; deneme < 20 && !stopped && location.hash === anahtar; deneme++) {
+      try {
+        const p = await core.getState('player')
+        const sp = p && p.selected && p.selected.streamRequest && p.selected.streamRequest.path
+        const mp = p && p.selected && p.selected.metaRequest && p.selected.metaRequest.path
+        const type = (mp && mp.type) || (sp && sp.type)
+        const vid = (sp && sp.id) || (mp && mp.id)
+        if (type && /^tt\d+(:\d+:\d+)?$/.test(vid || '')) {
+          if (!tercih) {
+            const r = await fetch(API + '/api/oynatma/' + encodeURIComponent(type) + '/' + encodeURIComponent(vid), { cache: 'no-store' })
+            if (r.ok) tercih = await r.json()
+          }
+          // Altyazı listesi gelince sunucu sırası güncellenir: altyazı bulunamazsa tercihi yeniden al
+          else if (!altyaziTamam && deneme % 3 === 2) {
+            const r = await fetch(API + '/api/oynatma/' + encodeURIComponent(type) + '/' + encodeURIComponent(vid), { cache: 'no-store' })
+            if (r.ok) tercih = await r.json()
+          }
+          if (tercih && !tercih.otomatik) return
+          const sonuc = saf.oynatmaYamasi(p.streamState, {
+            ...tercih,
+            sesDili: sesTamam ? null : tercih && tercih.sesDili,
+            altyazilar: altyaziTamam && dogrula <= 0 ? [] : (tercih && tercih.altyazilar) || []
+          }, saf.altyaziIzleri(p.subtitles))
+          if (sonuc.yama) {
+            core.dispatch({ action: 'Player', args: { action: 'StreamStateChanged', args: { state: Object.assign({}, p.streamState || {}, sonuc.yama) } } }, 'player')
+            console.info('[Offline İndir] oynatıcı tercihi:', JSON.stringify(sonuc.yama))
+          }
+          if (sonuc.ses) sesTamam = true
+          if (dogrula > 0) dogrula--
+          if (sonuc.yama && sonuc.yama.subtitleTrack) {
+            if (altyaziTamam) yeniden++
+            dogrula = yeniden >= 3 ? 0 : 6
+          }
+          if (sonuc.altyazi) altyaziTamam = true
+          if (sesTamam && altyaziTamam && dogrula <= 0) return
+        }
+      } catch (e) { console.warn('[Offline İndir] oynatıcı tercihi:', e && e.message) }
+      await new Promise(r => setTimeout(r, 2000))
+    }
+  }
+
   function start () {
     addStyle()
+    eklentiYukselt()
+    izlenmeGonder()
+    const izIv = setInterval(izlenmeGonder, 30000)
+    disposers.push(() => clearInterval(izIv))
     const mo = new MutationObserver(schedule)
     mo.observe(document.documentElement, { childList: true, subtree: true })
     disposers.push(() => mo.disconnect())

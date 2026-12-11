@@ -27,6 +27,9 @@ import { Kapatma } from './lib/kapat.mjs'
 import { Guncelleme } from './lib/guncelleme.mjs'
 import { Klip } from './lib/klip.mjs'
 import { Kurallar } from './lib/kurallar.mjs'
+import { Altyazi, ozgunDil } from './lib/altyazi.mjs'
+import { Izlenme } from './lib/izlenme.mjs'
+import { readBody } from './lib/api.mjs'
 
 // Yakalanmamış hata servisi kapatmaz: günlüğe yazılır, servis sürer.
 // Ayrıca stderr'e de yazılır: başlatıcı (baslat-servis.vbs) stderr'i data\baslatici.log'a ekler, açılışta çökme görünür kalır (E4).
@@ -52,6 +55,8 @@ setLogFile(path.join(cfg.dataDir, 'servis.log'))
 let library, settings, meta, manager, pool, torrentio, addon, api, kapat, guncelleme
 let klip // klip (60 sn örnek): lib/klip.mjs
 let kurallar // kuyruk / saat / disk / bildirim / bakım: lib/kurallar.mjs
+let altyazi // TR altyazı senkronu: lib/altyazi.mjs
+let izlenme // Stremio'nun izlendi kayıtları: lib/izlenme.mjs
 function init () {
   library = new Library(cfg.libFile).load()
   // Tek motorlu eski düzenden geçiş (bir kez; eski oturum klasörü yedeklenir, silinmez)
@@ -67,6 +72,15 @@ function init () {
   torrentio = new Torrentio(cfg, meta)
   torrentio.prefs = () => settings.genel()
   addon = new Addon({ cfg, manager, torrentio, meta })
+  altyazi = new Altyazi({ cfg, manager, settings })
+  // İndirilmiş filmlerin içindeki altyazılardan senkron referansı arka planda hazırla (yeni inenler için 10 dk'da bir)
+  if (!process.env.OFFLINE_DATA_DIR) {
+    const isit = () => altyazi.isit().catch(e => log('altyazı referansı hazırlanamadı:', e.message))
+    setTimeout(isit, 30000).unref?.()
+    setInterval(isit, 10 * 60 * 1000).unref?.()
+  }
+  izlenme = new Izlenme({ cfg, meta })
+  manager.izlenme = izlenme
   kapat = new Kapatma({ cfg, manager })
   kapat.start()
   guncelleme = new Guncelleme({ cfg, settings, cikis: () => shutdown(0) })
@@ -116,7 +130,7 @@ async function handle (req, res) {
     // indirme başlatma uçlarını ve okuma (GET) uçlarını çağırabilir.
     const origin = req.headers.origin
     const own = !origin || origin === cfg.base || origin === `http://localhost:${cfg.port}`
-    const stremioOk = origin === STREMIO_ORIGIN && (parts[1] === 'download' || parts[1] === 'auto' || req.method === 'GET' || req.method === 'OPTIONS')
+    const stremioOk = origin === STREMIO_ORIGIN && (parts[1] === 'download' || parts[1] === 'auto' || parts[1] === 'izlenme' || req.method === 'GET' || req.method === 'OPTIONS')
     if (!own && !stremioOk) return json(res, 403, { err: 'yasak' })
     if (origin === STREMIO_ORIGIN) {
       res.setHeader('Access-Control-Allow-Origin', origin)
@@ -139,6 +153,20 @@ async function handle (req, res) {
       if (req.method !== 'POST') return json(res, 405, { err: 'POST gerekli' })
       if (!own) return json(res, 403, { err: 'yasak' })
       try { return json(res, 200, guncelleme.kur()) } catch (e) { return json(res, e.status || 500, { err: e.message }) }
+    }
+    // Stremio kütüphanesindeki izlendi kayıtları (inject.js gönderir)
+    if (parts[1] === 'izlenme' && parts.length === 2) {
+      if (req.method !== 'POST') return json(res, 405, { err: 'POST gerekli' })
+      try { return json(res, 200, { degisen: izlenme.guncelle(await readBody(req, 4e6)) }) } catch (e) { return json(res, e.status || 400, { err: e.message }) }
+    }
+    // Oynatıcı açılınca otomatik seçim (inject.js): özgün dil + en iyi TR senkron altyazı adresleri
+    if (parts[1] === 'oynatma' && parts.length === 4 && req.method === 'GET') {
+      const [, , type, vid] = parts
+      if (!/^(movie|series)$/.test(type) || !/^tt\d+(:\d+:\d+)?$/.test(vid)) return json(res, 400, { err: 'geçersiz kimlik' })
+      const g = settings.genel()
+      const imdb = vid.split(':')[0]
+      const m = meta.read(imdb) || await meta.fetch(type, imdb, { save: false }).catch(() => null)
+      return json(res, 200, { otomatik: g.autoTracks !== false, sesDili: ozgunDil(m), altyazilar: g.subSync !== false ? altyazi.tercihler(vid) : [] })
     }
     if (parts[1] === 'klip' && parts.length <= 5) return klip.handle(req, res, parts) // klip uçları kendi yanıtını yazar (dosya sunumu)
     try {
@@ -167,6 +195,12 @@ async function handle (req, res) {
   }
   if (parts[0] === 'manifest') return json(res, 200, addon.manifest())
   if (parts[0] === 'stream' && parts.length === 3) return json(res, 200, await addon.streams(parts[1], parts[2]))
+  if (parts[0] === 'subtitles' && (parts.length === 3 || parts.length === 4)) {
+    // extra (videoHash=..&filename=..) ham yoldan okunur: değerler bir kez daha kodlanmış olabilir
+    const ham = url.pathname.replace(/\.json$/, '').split('/').filter(Boolean)[3]
+    return json(res, 200, await altyazi.liste(parts[1], parts[2], ham), { 'Cache-Control': 'max-age=60' })
+  }
+  if (parts[0] === 'altyazi' && parts.length === 2 && /^[a-f0-9]{16}\.srt$/.test(parts[1])) return altyazi.sun(req, res, parts[1].slice(0, 16))
   if (parts[0] === 'catalog' && parts.length >= 3) return json(res, 200, addon.catalog(parts[1]))
   if (parts[0] === 'meta' && parts.length === 3) {
     const m = addon.metaFor(parts[1], parts[2])

@@ -17,6 +17,10 @@ Stremio Offline is a free, open-source companion for **Stremio 5 on Windows**. I
 - **Download season.** Pick a whole season pack or individual episodes. The episode count and total size are shown before anything starts.
 - **Downloads center inside Stremio.** It shows progress, speed, time left and disk usage. You can pause, resume, cancel, delete and mark one download as ★ priority.
 - **Offline playback in Stremio's own player.** Downloaded titles get a badge on their poster and an *Offline play* button on their page.
+- **Synced Turkish subtitles.** Turkish subtitles are often made for a different release, so they drift. For downloaded titles Stremio Offline uses the subtitles inside your own video file as the timing reference (text subtitles, or the display times of Blu-ray image subtitles), read with Stremio's own ffmpeg; Turkish subtitles already inside the file are offered first. Otherwise it uses the English subtitle that matches your exact video file (OpenSubtitles hash match). Each Turkish subtitle is re-timed to the reference: frame-rate differences (23.976 / 24 / 25 fps), a constant delay, and extra or cut scenes. They appear in Stremio's subtitle menu as **TR senkron**. Synced files are kept, so downloaded titles have them offline too.
+- **Machine-translated Turkish when none exists.** If a title has no Turkish subtitle anywhere, the English subtitle that matches your file is translated to Turkish (Google Translate) and shown as **TR makine çevirisi**. Its timing is the English one, so it stays in sync.
+- **Original audio + synced Turkish by default.** When a movie or episode opens, the audio switches to the original language and the best-aligned **TR senkron** subtitle is turned on. Every time a title starts, the Turkish subtitle is selected again; a subtitle delay left over from an earlier playback is reset to zero. If you change the subtitle while watching, that playback keeps your choice.
+- **Sort and series view.** Downloads can be sorted by status, date added, name, size, length, year, IMDb rating or last played. All downloaded episodes of a series show in one block, season by season, and episodes you watched in Stremio are marked **İzlendi**.
 - **Preview clip.** Before downloading, grab a short sample of a version to check its picture quality. A bitrate badge helps you spot over-compressed releases.
 - **Settings tab:**
   - download queue and per-download speed limits
@@ -51,7 +55,7 @@ Stremio Offline is a free, open-source companion for **Stremio 5 on Windows**. I
 - **Engine:** [rqbit](https://github.com/ikatkov/rqbit), a fast BitTorrent client written in Rust. Uploading stops once a download finishes.
 - **Integration:** Stremio 5's shell is built on WebView2. Stremio Offline starts it with a debugging port that only accepts local connections. Through that port it adds the buttons and the Downloads center to the page. It doesn't patch or modify any Stremio files.
 - **Launching Stremio:** the installer rewires your own `Stremio` shortcuts (desktop, Start menu and the pinned taskbar icon) to a small launcher. It backs up the original shortcuts first. You keep opening Stremio exactly as before, from the same icon, and the buttons are there.
-- Everything runs on `127.0.0.1`. Nothing is exposed to your network, and no data is sent anywhere. The only outgoing requests are to Torrentio and to GitHub, to check for a new version.
+- Everything runs on `127.0.0.1`. Nothing is exposed to your network, and no data is sent anywhere. The only outgoing requests are to Torrentio, to the OpenSubtitles Stremio addon and the TurkceAltyazi.org addon (subtitle lists and files; the video's OpenSubtitles hash is sent, like Stremio itself does), to Google Translate (only the English subtitle text, and only for titles with no Turkish subtitle; can be turned off in Settings), and to GitHub, to check for a new version.
 
 ## Install
 

@@ -315,6 +315,40 @@ function hataKutusu (mesaj, yeniden) {
 // ───────────────────────── 1) İndirmeler ─────────────────────────
 const RANK = { resolving: 0, downloading: 0, paused: 1, error: 1, completed: 2 }
 const FILTERS = [['hepsi', 'Tümü'], ['devam', 'Devam edenler'], ['biten', 'Bitenler']]
+// İndirmeler sıralaması: [anahtar, ad, varsayılan yön (1 artan, -1 azalan), değer]. Değeri olmayan her zaman sonda.
+const SIRALAR = [
+  ['durum', 'Durum (önce devam edenler)', 1, null],
+  ['eklenme', 'Eklenme tarihi', -1, it => it.addedAt],
+  ['isim', 'İsim', 1, it => (it.displayName || it.name || '').toLocaleLowerCase('tr')],
+  ['boyut', 'Boyut', -1, it => it.sizeBytes || null],
+  ['sure', 'Süre', -1, it => it.runtimeMin],
+  ['yil', 'Yıl', -1, it => it.year],
+  ['puan', 'IMDb puanı', -1, it => it.rating],
+  ['izlenme', 'Son izlenen', -1, it => it.lastPlayedAt]
+]
+/** Liste sıralaması (saf): durum = eski davranış (etkinler üstte, sonra yeni eklenen). */
+function siralaListe (list, key, dir) {
+  const s = SIRALAR.find(x => x[0] === key) || SIRALAR[0]
+  const yeni = (a, b) => b.addedAt - a.addedAt
+  if (!s[3]) return [...list].sort((a, b) => (RANK[a.state] ?? 1) - (RANK[b.state] ?? 1) || yeni(a, b))
+  const f = s[3]
+  return [...list].sort((a, b) => {
+    const x = f(a); const y = f(b)
+    const xb = x == null || x === ''; const yb = y == null || y === ''
+    if (xb || yb) return xb === yb ? yeni(a, b) : (xb ? 1 : -1)
+    const c = typeof x === 'string' ? x.localeCompare(y, 'tr') : x - y
+    return dir * c || yeni(a, b)
+  })
+}
+/** Bir dizinin indirmelerinden sıralama özeti (saf): toplam boyut/süre, en yeni ekleme, en iyi durum. */
+function diziOzeti (its) {
+  const ilk = its[0]
+  const enIyi = its.reduce((a, it) => ((RANK[it.state] ?? 1) < (RANK[a.state] ?? 1) ? it : a), ilk)
+  const top = k => its.reduce((a, it) => a + (it[k] || 0), 0)
+  const enCok = k => its.reduce((a, it) => Math.max(a, it[k] || 0), 0) || null
+  return { state: enIyi.state, addedAt: enCok('addedAt') || 0, displayName: ilk.displayName, name: ilk.name, sizeBytes: top('sizeBytes'), runtimeMin: top('runtimeMin') || null, year: ilk.year, rating: ilk.rating, lastPlayedAt: enCok('lastPlayedAt') }
+}
+function fmtSure (dk) { return !dk ? '' : dk >= 60 ? `${Math.floor(dk / 60)} sa ${dk % 60 ? (dk % 60) + ' dk' : ''}`.trim() : dk + ' dk' }
 
 function episodeLabel (it) {
   const sel = (it.files || []).filter(f => f.selected)
@@ -342,6 +376,20 @@ function viewHome (root, current, baslik = 'İndirmeler') {
   const bos = h('div', { class: 'bos-liste', hidden: true })
   const chips = FILTERS.map(([k, ad]) => h('button', { type: 'button', class: 'cip', 'aria-pressed': k === 'hepsi' ? 'true' : 'false', 'data-f': k }, ad, ' ', h('span', { class: 'sayi' })))
   let filter = 'hepsi'
+  // Sıralama seçimi tarayıcıda saklanır (servisin kendi kökeni: 127.0.0.1)
+  const sira = (() => { try { const v = JSON.parse(localStorage.getItem('oi-sirala') || 'null'); if (v && SIRALAR.some(x => x[0] === v.key) && (v.dir === 1 || v.dir === -1)) return v } catch {} return { key: 'durum', dir: 1 } })()
+  const siraSec = h('select', { 'aria-label': 'Sıralama' }, SIRALAR.map(([k, ad]) => h('option', { value: k }, ad)))
+  const yonBtn = h('button', { type: 'button', class: 'cip yon' })
+  function siraGoster () {
+    siraSec.value = sira.key
+    yonBtn.hidden = sira.key === 'durum'
+    yonBtn.textContent = sira.key === 'isim' ? (sira.dir > 0 ? 'A → Z' : 'Z → A') : (sira.dir > 0 ? '↑ Artan' : '↓ Azalan')
+    yonBtn.title = 'Sıralama yönünü çevir'
+    try { localStorage.setItem('oi-sirala', JSON.stringify(sira)) } catch {}
+  }
+  siraSec.addEventListener('change', () => { sira.key = siraSec.value; sira.dir = (SIRALAR.find(x => x[0] === sira.key) || SIRALAR[0])[2]; siraGoster(); sync(items) })
+  yonBtn.addEventListener('click', () => { sira.dir = -sira.dir; siraGoster(); sync(items) })
+  siraGoster()
   const cards = new Map()
   let items = []
 
@@ -368,7 +416,7 @@ function viewHome (root, current, baslik = 'İndirmeler') {
       h('div', null, strip.hiz, h('span', null, 'Toplam hız')),
       h('div', null, strip.aktif, h('span', null, 'Etkin indirme'))),
     kapatKutu,
-    h('div', { class: 'suzgec' }, chips),
+    h('div', { class: 'suzgec' }, chips, h('label', { class: 'sirala' }, 'Sırala ', siraSec), yonBtn),
     list, bos)
 
   chips.forEach(c => c.addEventListener('click', () => {
@@ -381,6 +429,7 @@ function viewHome (root, current, baslik = 'İndirmeler') {
   function applyFilter () {
     let n = 0
     for (const it of items) { const c = cards.get(it.id); if (c) { c.el.hidden = !visible(it); if (!c.el.hidden) n++ } }
+    for (const g of gruplar.values()) g.el.hidden = ![...g.el.querySelectorAll('.diziPaketler > .kart')].some(k => !k.hidden)
     bos.hidden = n > 0
     if (!items.length) {
       bos.replaceChildren('Henüz indirme yok.', h('br'), 'Bir film ya da dizi ara, sürümünü seç ve indir.', h('br'), h('a', { class: 'dugme', href: '#/ara' }, 'Başlık ara'))
@@ -400,8 +449,21 @@ function viewHome (root, current, baslik = 'İndirmeler') {
     if (s.engine && s.engine.ready === false && s.engine.error) motorUyari.textContent = 'İndirme motoru hazır değil: ' + s.engine.error
   }
 
+  // Diziler: aynı dizinin bütün indirmeleri (sezon paketleri, tek bölümler) tek blokta; bölümler tek listede
+  const gruplar = new Map()
   function sync (list2) {
-    items = [...list2].sort((a, b) => (RANK[a.state] ?? 1) - (RANK[b.state] ?? 1) || b.addedAt - a.addedAt)
+    items = [...list2]
+    const birimler = []
+    const diziler = new Map()
+    for (const it of items) {
+      if (it.type === 'series' && it.imdbId) {
+        let u = diziler.get(it.imdbId)
+        if (!u) { u = { imdbId: it.imdbId, items: [] }; diziler.set(it.imdbId, u); birimler.push(u) }
+        u.items.push(it)
+      } else birimler.push({ item: it })
+    }
+    const ozet = u => u.item ? Object.assign({}, u.item, { _u: u }) : Object.assign(diziOzeti(u.items), { _u: u })
+    const sirali = siralaListe(birimler.map(ozet), sira.key, sira.dir).map(x => x._u)
     const seen = new Set()
     for (const it of items) {
       seen.add(it.id)
@@ -410,8 +472,90 @@ function viewHome (root, current, baslik = 'İndirmeler') {
       c.update(it)
     }
     for (const [id, c] of cards) if (!seen.has(id)) { c.el.remove(); cards.delete(id) }
-    items.forEach((it, i) => { const el = cards.get(it.id).el; if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null) })
+    for (const [id, g] of gruplar) if (!diziler.has(id)) { g.el.remove(); gruplar.delete(id) }
+    const elemanlar = sirali.map(u => {
+      if (u.item) return cards.get(u.item.id).el
+      let g = gruplar.get(u.imdbId)
+      if (!g) { g = diziBlogu(); gruplar.set(u.imdbId, g) }
+      g.update(u.items, it => cards.get(it.id))
+      return g.el
+    })
+    elemanlar.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null) })
     applyFilter()
+  }
+
+  /** Bir dizi bloğu: başlık + tüm sezonların bölümleri (izlendi işaretiyle) + indirme kartları (paketler). */
+  function diziBlogu () {
+    const afis = h('div', { class: 'afis bos', 'aria-hidden': 'true' }, '📺')
+    const baslik = h('h3', { class: 'baslik' })
+    const ozetEl = h('div', { class: 'soluk diziOzet' })
+    const bolumler = h('div', { class: 'diziBolumler' })
+    const paketler = h('div', { class: 'diziPaketler' })
+    const paketBaslik = h('summary', null, 'İndirmeler')
+    const det = h('details', { class: 'dosyalar' }, paketBaslik, paketler)
+    const el = h('section', { class: 'diziBlok' }, h('div', { class: 'diziBas' }, afis, h('div', { class: 'govde' }, baslik, ozetEl)), bolumler, det)
+    const satirlar = new Map()
+    const last = {}
+    function update (its, kartOf) {
+      const ilk = its[0]
+      if (last.poster !== ilk.poster && ilk.poster) {
+        last.poster = ilk.poster
+        const img = h('img', { class: 'afis', src: ilk.poster, alt: '', loading: 'lazy' }); img.onerror = () => img.replaceWith(afis)
+        el.querySelector('.diziBas').firstChild.replaceWith(img)
+      }
+      baslik.textContent = ilk.displayName || ilk.name
+      // Bölümler: bütün indirmelerden, bölüm başına en iyi dosya (bitmiş olan önce)
+      const bol = new Map()
+      for (const it of its) {
+        for (const f of sortedFiles(it)) {
+          const k = f.season != null && f.episode != null ? `${f.season}:${f.episode}` : it.id + ':' + f.idx
+          const eski = bol.get(k)
+          if (!eski || (f.complete && !eski.f.complete)) bol.set(k, { it, f })
+        }
+      }
+      const liste = [...bol.values()].sort((a, b) => (a.f.season ?? 1e3) - (b.f.season ?? 1e3) || (a.f.episode ?? 1e3) - (b.f.episode ?? 1e3))
+      const izlenen = liste.filter(x => x.f.watched).length
+      const boyut = its.reduce((a, it) => a + (it.sizeBytes || 0), 0)
+      ozetEl.textContent = [liste.length + ' bölüm', izlenen ? izlenen + ' izlendi' : '', fmtBytes(boyut), its.length > 1 ? its.length + ' indirme' : ''].filter(Boolean).join(' · ')
+      paketBaslik.textContent = its.length === 1 ? 'İndirme ayrıntısı' : its.length + ' indirme (sezon paketleri)'
+      const goster = []
+      let sezon = null
+      for (const { it, f } of liste) {
+        if (f.season !== sezon) {
+          sezon = f.season
+          const sk = 'sezon:' + sezon
+          let r = satirlar.get(sk)
+          if (!r) { r = { el: h('div', { class: 'sezonAyrac' }, sezon == null ? 'Diğer' : sezon === 0 ? 'Özel bölümler' : 'Sezon ' + sezon) }; satirlar.set(sk, r) }
+          goster.push(sk)
+        }
+        const k = f.season != null && f.episode != null ? `${f.season}:${f.episode}` : it.id + ':' + f.idx
+        let r = satirlar.get(k)
+        if (!r) {
+          const ad = h('span', { class: 'ad' }), yz = h('span', { class: 'yz' }), iz = h('span', { class: 'izlendi', hidden: true }, '✓ İzlendi')
+          const b = h('button', { class: 'dugme kucuk gri', title: 'Oynat' }, '▶')
+          r = { el: h('div', { class: 'dosyaSatiri' }, ad, iz, yz, b), ad, yz, iz, b, last: {} }
+          b.addEventListener('click', () => { const ff = (r.it.files || []).find(x => x.idx === r.f.idx); oynat(playDescriptor(r.it, ff)) })
+          satirlar.set(k, r)
+        }
+        r.it = it; r.f = f
+        const lab = (f.season != null && f.episode != null ? epCode(f.season, f.episode) + ' · ' : '') + f.name
+        if (r.last.ad !== lab) { r.last.ad = lab; r.ad.textContent = lab; r.ad.title = lab }
+        const yz = f.complete ? '✔' : '%' + Math.floor(f.progress * 100)
+        if (r.last.yz !== yz) { r.last.yz = yz; r.yz.textContent = yz; r.yz.title = f.complete ? 'İndirildi' : 'İniyor' }
+        r.iz.hidden = !f.watched
+        r.el.classList.toggle('izlenmis', !!f.watched)
+        r.b.disabled = !(f.complete || it.state === 'downloading')
+        goster.push(k)
+      }
+      const set = new Set(goster)
+      for (const [k, r] of satirlar) if (!set.has(k)) { r.el.remove(); satirlar.delete(k) }
+      goster.forEach((k, i) => { const e = satirlar.get(k).el; if (bolumler.children[i] !== e) bolumler.insertBefore(e, bolumler.children[i] || null) })
+      // Paketler: her indirmenin kendi kartı (duraklat/sil vb.); bölüm listesi yukarıda olduğu için kartın kendi listesi gizli
+      its.forEach((it, i) => { const c = kartOf(it); c.el.classList.add('diziIci'); if (paketler.children[i] !== c.el) paketler.insertBefore(c.el, paketler.children[i] || null) })
+      // Devam eden indirme varsa paketler açık dursun
+      if (its.some(it => it.state !== 'completed') && !last.acildi) { det.open = true; last.acildi = true }
+    }
+    return { el, update }
   }
 
   async function act (it, what, btn) {
@@ -450,11 +594,12 @@ function viewHome (root, current, baslik = 'İndirmeler') {
     const baslik = h('h3', { class: 'baslik' })
     const bolum = h('span', { class: 'bolum' })
     const rozet = h('span', { class: 'rozet' })
+    const izRozet = h('span', { class: 'rozet izlendi', hidden: true, title: 'Stremio’da izlendi olarak işaretli' }, '✓ İzlendi')
     const dosya = h('div', { class: 'dosya' })
     const bar = h('i')
     const cubuk = h('div', { class: 'cubuk', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, bar)
-    const sYuzde = h('span', { class: 'yuzde' }), sHiz = h('span'), sKalan = h('span'), sKaynak = h('span'), sBoyut = h('span'), sKalite = h('span')
-    const istat = h('div', { class: 'istat' }, sYuzde, sHiz, sKalan, sKaynak, sBoyut, sKalite)
+    const sYuzde = h('span', { class: 'yuzde' }), sHiz = h('span'), sKalan = h('span'), sKaynak = h('span'), sBoyut = h('span'), sKalite = h('span'), sKunye = h('span', { class: 'kunye' })
+    const istat = h('div', { class: 'istat' }, sYuzde, sHiz, sKalan, sKaynak, sBoyut, sKalite, sKunye)
     const hata = h('div', { class: 'hata', hidden: true })
     const sinir = limitPicker({
       presets: DL_PRESETS, label: 'Bu indirmenin hız sınırı',
@@ -474,7 +619,7 @@ function viewHome (root, current, baslik = 'İndirmeler') {
       sil: h('button', { class: 'dugme hayalet', 'data-a': 'sil' }, 'Sil')
     }
     const eylem = h('div', { class: 'eylemler' }, Object.values(btn))
-    const el = h('article', { class: 'kart' }, afis, h('div', { class: 'govde' }, h('div', { class: 'baslikSatiri' }, baslik, bolum, rozet), dosya, cubuk, istat, sinirSatiri, hata, det), eylem)
+    const el = h('article', { class: 'kart' }, afis, h('div', { class: 'govde' }, h('div', { class: 'baslikSatiri' }, baslik, bolum, rozet, izRozet), dosya, cubuk, istat, sinirSatiri, hata, det), eylem)
     eylem.addEventListener('click', e => { const b = e.target.closest('button[data-a]'); if (b) act(it, b.dataset.a, b) })
     const fileRows = new Map()
 
@@ -505,6 +650,7 @@ function viewHome (root, current, baslik = 'İndirmeler') {
       upd('kalan', active ? 'Kalan: ' + fmtEta(it.eta) : '', t => { sKalan.textContent = t; sKalan.hidden = !t })
       upd('kaynak', active || paylas ? it.peers + (paylas ? ' eş' : ' kaynak') : '', t => { sKaynak.textContent = t; sKaynak.hidden = !t })
       upd('boyut', done ? fmtBytes(it.sizeBytes) : (it.sizeBytes ? fmtBytes(it.doneBytes) + ' / ' + fmtBytes(it.sizeBytes) : ''), t => { sBoyut.textContent = t; sBoyut.hidden = !t })
+      upd('kunye', [it.year, fmtSure(it.runtimeMin), it.rating ? '★ ' + it.rating.toFixed(1) : ''].filter(Boolean).join(' · '), t => { sKunye.textContent = t; sKunye.hidden = !t })
       const q = (it.source && it.source.quality) || ''
       upd('kalite', q, t => { sKalite.textContent = t; sKalite.hidden = !t })
       upd('hata', it.state === 'error' ? it.error || 'Bilinmeyen bir sorun oluştu.' : '', t => {
@@ -529,9 +675,11 @@ function viewHome (root, current, baslik = 'İndirmeler') {
       btn.surdur.hidden = !(it.state === 'paused' || it.state === 'error')
       btn.iptal.hidden = done
       btn.sil.hidden = !done
-      // çok dosyalı öğe: bölüm listesi (yerinde güncellenir)
-      det.hidden = sel.length < 2
-      if (sel.length >= 2) {
+      izRozet.hidden = !it.watched
+      // çok dosyalı öğe: bölüm listesi (yerinde güncellenir). Dizide bölümler dizi bloğunda tek listede gösterilir.
+      const diziIci = it.type === 'series' && !!it.imdbId
+      det.hidden = sel.length < 2 || diziIci
+      if (sel.length >= 2 && !diziIci) {
         det.firstChild.textContent = sel.length + ' dosya'
         const seen = new Set()
         sel.forEach((f, i) => {
@@ -722,7 +870,13 @@ async function viewAyarlar (root, current) {
   root.append(
     grup('Tercih',
       satir('Türkçe sürümleri öne al', anahtar('preferTurkish', 'Türkçe dublaj/altyazılı sürümler listede önce gelecek.', 'Sürümler yalnız kaynak sayısına göre sıralanacak.'),
-        'Sürüm listesinde ve otomatik seçimde Türkçe ses ya da altyazı içerenler (🇹🇷, TR, Dublaj) önce gelir.')),
+        'Sürüm listesinde ve otomatik seçimde Türkçe ses ya da altyazı içerenler (🇹🇷, TR, Dublaj) önce gelir.'),
+      satir('TR altyazı senkronu', anahtar('subSync', 'Stremio’da “TR senkron” altyazılar görünecek.', 'Senkron altyazılar artık eklenmeyecek.'),
+        'Kayık Türkçe altyazılar, videoyla eşleşen İngilizce altyazıya göre hizalanır ve altyazı listesinde “TR senkron” olarak çıkar. İndirilen filmlerde internetsiz de çalışır.'),
+      satir('Türkçesi yoksa makine çevirisi', anahtar('subMt', 'Türkçe altyazı bulunmayan filmlerde İngilizceden çeviri eklenecek.', 'Türkçe altyazı yoksa çeviri eklenmeyecek.'),
+        'Hiç Türkçe altyazısı olmayan filmlerde, videoyla eşleşen İngilizce altyazı Türkçeye çevrilir (Google Çeviri) ve “TR makine çevirisi” olarak çıkar. Zamanlama İngilizceninki olduğu için senkrondur.'),
+      satir('Özgün ses + TR senkron altyazı', anahtar('autoTracks', 'Film açılınca özgün dil ve en iyi TR senkron altyazı seçilecek.', 'Ses ve altyazıyı Stremio kendi ayarlarına göre seçecek.'),
+        'Film ya da bölüm açılınca ses yapımın özgün dilinde, altyazı en iyi hizalanan “TR senkron” olur. İzlerken değiştirirsen o oynatmada seçimine dokunulmaz; bir sonraki açılışta yine TR senkron gelir.')),
     grup('Klip',
       satir('Klip türü', secim('clipMode', [['video', 'Video klip'], ['gorsel', 'Rastgele sahne görselleri']], v => { klipYetenekP = null; return v === 'gorsel' ? 'Klip düğmesi artık rastgele sahne görselleri alacak.' : 'Klip düğmesi 60 sn’lik video kesit alacak.' }),
         'Video klip Stremio oynatıcısında açılır. Görseller filmin rastgele yerlerinden alınır ve burada galeri olarak açılır (daha hızlı, az veri).'),

@@ -57,6 +57,8 @@ h2 { font-size: 17px; margin: 22px 0 10px; }
 .cip { background: var(--kart); border: 1px solid var(--cizgi); color: var(--soluk); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13.5px; font-weight: 600; min-height: 32px; }
 .cip:hover { color: var(--metin); }
 .cip[aria-pressed="true"] { background: var(--kart2); color: var(--metin); border-color: var(--vurgu); }
+.suzgec .sirala { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--soluk); font-size: 13.5px; }
+.cip.yon { color: var(--metin); }
 
 /* İndirme kartı */
 .liste { display: flex; flex-direction: column; gap: 10px; }
@@ -290,3 +292,17 @@ dialog.galeri::backdrop { background: rgba(5,4,12,.85); }
 .guncelDurum { display: inline-flex; align-items: center; gap: 8px; color: var(--metin); font-weight: 600; font-size: 13.5px; flex-wrap: wrap; }
 .guncelDurum:empty { display: none; }
 .guncelDurum progress { width: 160px; height: 8px; accent-color: var(--vurgu); }
+
+/* Dizi bloğu: bütün sezonların bölümleri tek listede */
+.diziBlok { background: var(--kart); border: 1px solid var(--cizgi); border-radius: var(--yaricap); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.diziBas { display: flex; gap: 14px; align-items: flex-start; }
+.diziOzet { font-size: 13.5px; margin-top: 4px; }
+.diziBolumler { display: flex; flex-direction: column; }
+.diziBolumler .dosyaSatiri:first-of-type { margin-top: 0; }
+.sezonAyrac { font-size: 12.5px; font-weight: 700; color: var(--vurgu); padding: 10px 0 2px; text-transform: uppercase; letter-spacing: .04em; }
+.dosyaSatiri .izlendi { color: var(--ok); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.dosyaSatiri.izlenmis .ad { color: var(--soluk); }
+.rozet.izlendi { color: var(--ok); border-color: var(--ok); }
+.diziPaketler { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.kart.diziIci { background: var(--bg); }
+.kart.diziIci .afis { display: none; }
