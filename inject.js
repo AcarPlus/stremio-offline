@@ -840,10 +840,11 @@
     if (!core || typeof core.getState !== 'function' || typeof core.dispatch !== 'function') return
     let tercih = null
     let sesTamam = false; let altyaziTamam = false
-    // Seçimden sonra birkaç tur daha bakılır: gömülü izler geç yüklenince Stremio kendi seçimini (ör. EMBEDDED_1)
-    // bizimkinin üstüne yazabiliyor. Öyleyse en çok 3 kez yeniden seçilir.
+    // Seçimden sonra ~40 sn daha bakılır: gömülü izler ya da diğer altyazı eklentilerinin listesi geç gelince Stremio
+    // kendi seçimini (ör. EMBEDDED_1, OpenSubtitles İngilizcesi) bizimkinin üstüne yazabiliyor. Öyleyse en çok 6 kez
+    // yeniden seçilir.
     let dogrula = 0; let yeniden = 0
-    for (let deneme = 0; deneme < 20 && !stopped && location.hash === anahtar; deneme++) {
+    for (let deneme = 0; deneme < 60 && !stopped && location.hash === anahtar; deneme++) {
       try {
         const p = await core.getState('player')
         const sp = p && p.selected && p.selected.streamRequest && p.selected.streamRequest.path
@@ -874,7 +875,7 @@
           if (dogrula > 0) dogrula--
           if (sonuc.yama && sonuc.yama.subtitleTrack) {
             if (altyaziTamam) yeniden++
-            dogrula = yeniden >= 3 ? 0 : 6
+            dogrula = yeniden >= 6 ? 0 : 20
           }
           if (sonuc.altyazi) altyaziTamam = true
           if (sesTamam && altyaziTamam && dogrula <= 0) return

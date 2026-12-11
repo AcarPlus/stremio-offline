@@ -875,6 +875,8 @@ async function viewAyarlar (root, current) {
         'Kayık Türkçe altyazılar videoya göre hizalanır ve altyazı listesinde “TR senkron” olarak çıkar. İndirilen filmlerde referans dosyanın içindeki altyazıdır; internetsiz de çalışır.'),
       satir('Sesten senkron (en doğru)', anahtar('subAudio', 'İndirilen filmlerde altyazı, filmin sesindeki konuşmaya göre de hizalanacak.', 'Yalnız altyazı referansları kullanılacak.'),
         'İndirilen her filmin sesinde konuşma anları bulunur (Silero VAD, whisper.cpp; işlemcide, film başına ~30 sn, arka planda). İçinde altyazı olmayan filmler buna göre hizalanır; içindeki altyazı kayıksa düzeltilir. İlk kullanımda ~10 MB araç indirilir.'),
+      satir('Konuşma tanıma (Whisper)', anahtar('subWhisper', 'İçinde altyazı olmayan İngilizce filmler konuşma tanımayla hizalanacak.', 'Konuşma tanıma kullanılmayacak.'),
+        'İçinde altyazı olmayan İngilizce filmlerin sesi yazıya dökülür (Whisper, işlemcide film başına ~1-2 dk, arka planda) ve altyazı cümle cümle filme oturtulur. Yönetmen kurgusu gibi farklı sürümlerde en doğru yol. İlk kullanımda ~150 MB model indirilir. “Sesten senkron” açık olmalı.'),
       satir('Türkçesi yoksa makine çevirisi', anahtar('subMt', 'Türkçe altyazı bulunmayan filmlerde İngilizceden çeviri eklenecek.', 'Türkçe altyazı yoksa çeviri eklenmeyecek.'),
         'Hiç Türkçe altyazısı olmayan filmlerde, videoyla eşleşen İngilizce altyazı Türkçeye çevrilir (Google Çeviri) ve “TR makine çevirisi” olarak çıkar. Zamanlama İngilizceninki olduğu için senkrondur.'),
       satir('Özgün ses + TR senkron altyazı', anahtar('autoTracks', 'Film açılınca özgün dil ve en iyi TR senkron altyazı seçilecek.', 'Ses ve altyazıyı Stremio kendi ayarlarına göre seçecek.'),
